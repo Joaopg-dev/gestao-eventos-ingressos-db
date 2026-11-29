@@ -13,46 +13,49 @@ DROP TRIGGER   IF EXISTS trg_validar_capacidade_lote_update;
 
 DELIMITER $$
 
-CREATE FUNCTION fn_calcular_taxa_servico(valor_base DECIMAL(10,2))
+CREATE FUNCTION fn_calcular_taxa_servico(p_valor_base DECIMAL(10,2))
 RETURNS DECIMAL(10,2)
 DETERMINISTIC
 NO SQL
 BEGIN
-    IF valor_base IS NULL OR valor_base <= 0 THEN
+    IF p_valor_base IS NULL OR p_valor_base <= 0 THEN
         RETURN 0.00;
     END IF;
 
-    IF valor_base <= 200.00 THEN
-        RETURN ROUND(valor_base * 0.10, 2);
+    IF p_valor_base <= 200.00 THEN
+        RETURN ROUND(p_valor_base * 0.10, 2);
     END IF;
 
-    RETURN ROUND(valor_base * 0.08, 2);
+    RETURN ROUND(p_valor_base * 0.08, 2);
 END$$
 
-CREATE FUNCTION fn_lotacao_percentual_evento(p_id_evento INT)
+CREATE FUNCTION fn_lotacao_percentual_evento(p_evento_id INT)
 RETURNS DECIMAL(5,2)
 READS SQL DATA
 BEGIN
     DECLARE v_capacidade INT DEFAULT NULL;
     DECLARE v_vendidos   INT DEFAULT 0;
 
-    SELECT le.capacidade_maxima
-      INTO v_capacidade
-      FROM evento e
-      JOIN local_evento le ON le.id_local = e.id_local
-     WHERE e.id_evento = p_id_evento;
+    SELECT loc.capacidade
+    INTO v_capacidade
+    FROM evento e
+    JOIN local loc
+        ON loc.id = e.local_id
+    WHERE e.id = p_evento_id;
 
     IF v_capacidade IS NULL THEN
         RETURN NULL;
     END IF;
 
     SELECT COALESCE(SUM(i.quantidade), 0)
-      INTO v_vendidos
-      FROM lote l
-      JOIN item_pedido i ON i.id_lote   = l.id_lote
-      JOIN pedido p      ON p.id_pedido = i.id_pedido
-     WHERE l.id_evento = p_id_evento
-       AND p.status = 'Pago';
+    INTO v_vendidos
+    FROM lote l
+    JOIN item_pedido i
+        ON i.lote_id = l.id
+    JOIN pedido p
+        ON p.id = i.pedido_id
+    WHERE l.evento_id = p_evento_id
+        AND p.status = 'Pago';
 
     RETURN ROUND(v_vendidos * 100.0 / v_capacidade, 2);
 END$$
@@ -62,8 +65,8 @@ AFTER INSERT ON item_pedido
 FOR EACH ROW
 BEGIN
     UPDATE lote
-       SET qtd_disponivel = qtd_disponivel - NEW.quantidade
-     WHERE id_lote = NEW.id_lote;
+    SET qtd_disponivel = qtd_disponivel - NEW.quantidade
+    WHERE id = NEW.lote_id;
 END$$
 
 CREATE TRIGGER trg_auditoria_preco_lote
@@ -72,8 +75,9 @@ FOR EACH ROW
 BEGIN
     IF NOT (OLD.preco_unitario <=> NEW.preco_unitario) THEN
         INSERT INTO log_alteracao_preco
-               (id_lote, preco_anterior, preco_novo, usuario, data_alteracao)
-        VALUES (NEW.id_lote, OLD.preco_unitario, NEW.preco_unitario, USER(), NOW());
+            (lote_id, preco_anterior, preco_novo, alterado_por, data_alteracao)
+        VALUES
+            (NEW.id, OLD.preco_unitario, NEW.preco_unitario, USER(), NOW());
     END IF;
 END$$
 
@@ -84,16 +88,17 @@ BEGIN
     DECLARE v_capacidade INT;
     DECLARE v_soma_lotes INT;
 
-    SELECT le.capacidade_maxima
-      INTO v_capacidade
-      FROM evento e
-      JOIN local_evento le ON le.id_local = e.id_local
-     WHERE e.id_evento = NEW.id_evento;
+    SELECT loc.capacidade
+    INTO v_capacidade
+    FROM evento e
+    JOIN local loc
+        ON loc.id = e.local_id
+    WHERE e.id = NEW.evento_id;
 
     SELECT COALESCE(SUM(qtd_total), 0)
-      INTO v_soma_lotes
-      FROM lote
-     WHERE id_evento = NEW.id_evento;
+    INTO v_soma_lotes
+    FROM lote
+    WHERE evento_id = NEW.evento_id;
 
     IF v_soma_lotes + NEW.qtd_total > v_capacidade THEN
         SIGNAL SQLSTATE '45000'
@@ -105,21 +110,22 @@ CREATE TRIGGER trg_validar_capacidade_lote_update
 BEFORE UPDATE ON lote
 FOR EACH ROW
 BEGIN
-    DECLARE v_capacidade INT;
+    DECLARE v_capacidade  INT;
     DECLARE v_soma_outros INT;
 
-    IF NEW.qtd_total <> OLD.qtd_total OR NEW.id_evento <> OLD.id_evento THEN
-        SELECT le.capacidade_maxima
-          INTO v_capacidade
-          FROM evento e
-          JOIN local_evento le ON le.id_local = e.id_local
-         WHERE e.id_evento = NEW.id_evento;
+    IF NEW.qtd_total <> OLD.qtd_total OR NEW.evento_id <> OLD.evento_id THEN
+        SELECT loc.capacidade
+        INTO v_capacidade
+        FROM evento e
+        JOIN local loc
+            ON loc.id = e.local_id
+        WHERE e.id = NEW.evento_id;
 
         SELECT COALESCE(SUM(qtd_total), 0)
-          INTO v_soma_outros
-          FROM lote
-         WHERE id_evento = NEW.id_evento
-           AND id_lote <> NEW.id_lote;
+        INTO v_soma_outros
+        FROM lote
+        WHERE evento_id = NEW.evento_id
+            AND id <> NEW.id;
 
         IF v_soma_outros + NEW.qtd_total > v_capacidade THEN
             SIGNAL SQLSTATE '45000'
@@ -129,28 +135,29 @@ BEGIN
 END$$
 
 CREATE PROCEDURE sp_registrar_item_pedido(
-    IN p_id_pedido  INT,
-    IN p_id_lote    INT,
+    IN p_pedido_id  INT,
+    IN p_lote_id    INT,
     IN p_quantidade INT
 )
 BEGIN
-    DECLARE v_status_pedido VARCHAR(20) DEFAULT NULL;
-    DECLARE v_status_evento VARCHAR(20) DEFAULT NULL;
-    DECLARE v_preco         DECIMAL(10,2);
-    DECLARE v_disponivel    INT;
-    DECLARE v_inicio_venda  DATETIME;
-    DECLARE v_fim_venda     DATETIME;
-    DECLARE v_total         DECIMAL(10,2);
-    DECLARE v_msg           VARCHAR(255);
+    DECLARE v_status_pedido   VARCHAR(20) DEFAULT NULL;
+    DECLARE v_status_evento   VARCHAR(20) DEFAULT NULL;
+    DECLARE v_preco           DECIMAL(10,2);
+    DECLARE v_disponivel      INT;
+    DECLARE v_validade_inicio DATETIME;
+    DECLARE v_validade_fim    DATETIME;
+    DECLARE v_total           DECIMAL(10,2);
+    DECLARE v_msg             VARCHAR(255);
 
     IF p_quantidade IS NULL OR p_quantidade <= 0 THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'A quantidade deve ser maior que zero.';
     END IF;
 
-    SELECT status INTO v_status_pedido
-      FROM pedido
-     WHERE id_pedido = p_id_pedido;
+    SELECT status
+    INTO v_status_pedido
+    FROM pedido
+    WHERE id = p_pedido_id;
 
     IF v_status_pedido IS NULL THEN
         SIGNAL SQLSTATE '45000'
@@ -159,15 +166,17 @@ BEGIN
 
     IF v_status_pedido <> 'Pendente' THEN
         SET v_msg = CONCAT('Só é possível incluir itens em pedidos Pendentes. Status atual: ', v_status_pedido, '.');
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = v_msg;
     END IF;
 
-    SELECT l.preco_unitario, l.qtd_disponivel, l.data_inicio_venda, l.data_fim_venda, e.status
-      INTO v_preco, v_disponivel, v_inicio_venda, v_fim_venda, v_status_evento
-      FROM lote l
-      JOIN evento e ON e.id_evento = l.id_evento
-     WHERE l.id_lote = p_id_lote
-       FOR UPDATE;
+    SELECT l.preco_unitario, l.qtd_disponivel, l.validade_inicio, l.validade_fim, e.status
+    INTO v_preco, v_disponivel, v_validade_inicio, v_validade_fim, v_status_evento
+    FROM lote l
+    JOIN evento e
+        ON e.id = l.evento_id
+    WHERE l.id = p_lote_id
+    FOR UPDATE;
 
     IF v_status_evento IS NULL THEN
         SIGNAL SQLSTATE '45000'
@@ -176,45 +185,55 @@ BEGIN
 
     IF v_status_evento IN ('Cancelado', 'Encerrado') THEN
         SET v_msg = CONCAT('O evento deste lote está ', v_status_evento, '.');
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = v_msg;
     END IF;
 
-    IF NOW() NOT BETWEEN v_inicio_venda AND v_fim_venda THEN
-        SET v_msg = CONCAT('Lote fora do prazo de venda (',
-                           DATE_FORMAT(v_inicio_venda, '%d/%m/%Y %H:%i'), ' a ',
-                           DATE_FORMAT(v_fim_venda,    '%d/%m/%Y %H:%i'), ').');
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+    IF NOW() NOT BETWEEN v_validade_inicio AND v_validade_fim THEN
+        SET v_msg = CONCAT(
+            'Lote fora do prazo de venda (',
+            DATE_FORMAT(v_validade_inicio, '%d/%m/%Y %H:%i'), ' a ',
+            DATE_FORMAT(v_validade_fim, '%d/%m/%Y %H:%i'), ').'
+        );
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = v_msg;
     END IF;
 
     IF v_disponivel < p_quantidade THEN
-        SET v_msg = CONCAT('Quantidade indisponível. Restam ', v_disponivel,
-                           ' ingresso(s) neste lote.');
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+        SET v_msg = CONCAT(
+            'Quantidade indisponível. Restam ', v_disponivel,
+            ' ingresso(s) neste lote.'
+        );
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = v_msg;
     END IF;
 
-    INSERT INTO item_pedido (id_pedido, id_lote, quantidade, preco_unitario)
-    VALUES (p_id_pedido, p_id_lote, p_quantidade, v_preco);
-    
+    INSERT INTO item_pedido
+        (pedido_id, lote_id, quantidade, preco_unitario)
+    VALUES
+        (p_pedido_id, p_lote_id, p_quantidade, v_preco);
+
     SELECT COALESCE(SUM(quantidade * preco_unitario), 0)
-      INTO v_total
-      FROM item_pedido
-     WHERE id_pedido = p_id_pedido;
+    INTO v_total
+    FROM item_pedido
+    WHERE pedido_id = p_pedido_id;
 
     UPDATE pedido
-       SET valor_total  = v_total,
-           taxa_servico = fn_calcular_taxa_servico(v_total)
-     WHERE id_pedido = p_id_pedido;
+    SET valor_total  = v_total,
+        taxa_servico = fn_calcular_taxa_servico(v_total)
+    WHERE id = p_pedido_id;
 END$$
 
-CREATE PROCEDURE sp_cancelar_pedido(IN p_id_pedido INT)
+CREATE PROCEDURE sp_cancelar_pedido(IN p_pedido_id INT)
 BEGIN
     DECLARE v_status VARCHAR(20) DEFAULT NULL;
     DECLARE v_msg    VARCHAR(255);
 
-    SELECT status INTO v_status
-      FROM pedido
-     WHERE id_pedido = p_id_pedido
-       FOR UPDATE;
+    SELECT status
+    INTO v_status
+    FROM pedido
+    WHERE id = p_pedido_id
+    FOR UPDATE;
 
     IF v_status IS NULL THEN
         SIGNAL SQLSTATE '45000'
@@ -223,63 +242,76 @@ BEGIN
 
     IF v_status NOT IN ('Pendente', 'Pago') THEN
         SET v_msg = CONCAT('O pedido não pode ser cancelado. Status atual: ', v_status, '.');
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = v_msg;
     END IF;
 
     UPDATE lote l
-      JOIN (SELECT id_lote, SUM(quantidade) AS qtd
-              FROM item_pedido
-             WHERE id_pedido = p_id_pedido
-             GROUP BY id_lote) devolvidos
-        ON devolvidos.id_lote = l.id_lote
-       SET l.qtd_disponivel = l.qtd_disponivel + devolvidos.qtd;
+    JOIN (
+        SELECT lote_id, SUM(quantidade) AS qtd
+        FROM item_pedido
+        WHERE pedido_id = p_pedido_id
+        GROUP BY lote_id
+    ) devolvidos
+        ON devolvidos.lote_id = l.id
+    SET l.qtd_disponivel = l.qtd_disponivel + devolvidos.qtd;
 
     UPDATE pedido
-       SET status = 'Cancelado'
-     WHERE id_pedido = p_id_pedido;
+    SET status = 'Cancelado'
+    WHERE id = p_pedido_id;
 END$$
 
 DELIMITER ;
 
 CREATE VIEW vw_resumo_financeiro_eventos AS
-SELECT e.id_evento,
-       e.titulo                                   AS evento,
+SELECT e.id                                                        AS evento_id,
+       e.titulo                                                    AS evento,
        e.data_inicio,
-       e.status                                   AS status_evento,
-       o.nome_exibicao                            AS organizador,
-       COALESCE(SUM(i.quantidade), 0)             AS total_ingressos_vendidos,
+       e.status                                                    AS status_evento,
+       o.nome_exibicao                                             AS organizador,
+       COALESCE(SUM(i.quantidade), 0)                              AS total_ingressos_vendidos,
        ROUND(COALESCE(SUM(i.quantidade * i.preco_unitario), 0), 2) AS receita_bruta,
        ROUND(COALESCE(SUM(
            i.quantidade * i.preco_unitario
            - i.quantidade * i.preco_unitario * p.taxa_servico / NULLIF(p.valor_total, 0)
-       ), 0), 2)                                  AS receita_liquida
-  FROM evento e
-  JOIN organizador o ON o.id_organizador = e.id_organizador
-  LEFT JOIN lote l   ON l.id_evento = e.id_evento
-  LEFT JOIN (item_pedido i
-             JOIN pedido p ON p.id_pedido = i.id_pedido
-                          AND p.status = 'Pago')
-         ON i.id_lote = l.id_lote
- GROUP BY e.id_evento, e.titulo, e.data_inicio, e.status, o.nome_exibicao;
+       ), 0), 2)                                                   AS receita_liquida
+FROM evento e
+JOIN organizador o
+    ON o.id = e.organizador_id
+LEFT JOIN lote l
+    ON l.evento_id = e.id
+LEFT JOIN (
+    item_pedido i
+    JOIN pedido p
+        ON p.id = i.pedido_id
+        AND p.status = 'Pago'
+)
+    ON i.lote_id = l.id
+GROUP BY e.id, e.titulo, e.data_inicio, e.status, o.nome_exibicao;
 
 CREATE VIEW vw_detalhe_ingressos_participante AS
-SELECT pa.id_participante,
+SELECT pa.id                             AS participante_id,
        pa.nome                           AS participante,
        pa.cpf,
        pa.email,
-       pe.id_pedido,
+       pe.id                             AS pedido_id,
        pe.data_pedido,
        pe.status                         AS status_pedido,
        e.titulo                          AS evento,
        e.data_inicio                     AS data_evento,
-       le.nome                           AS local_evento,
+       loc.nome                          AS local,
        l.descricao                       AS lote,
        i.quantidade,
        i.preco_unitario,
        i.quantidade * i.preco_unitario   AS subtotal
-  FROM participante pa
-  JOIN pedido pe       ON pe.id_participante = pa.id_participante
-  JOIN item_pedido i   ON i.id_pedido = pe.id_pedido
-  JOIN lote l          ON l.id_lote = i.id_lote
-  JOIN evento e        ON e.id_evento = l.id_evento
-  JOIN local_evento le ON le.id_local = e.id_local;
+FROM participante pa
+JOIN pedido pe
+    ON pe.participante_id = pa.id
+JOIN item_pedido i
+    ON i.pedido_id = pe.id
+JOIN lote l
+    ON l.id = i.lote_id
+JOIN evento e
+    ON e.id = l.evento_id
+JOIN local loc
+    ON loc.id = e.local_id;
