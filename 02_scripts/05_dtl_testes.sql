@@ -202,35 +202,3 @@ VALUES
     (3);
 
 SET @pedido_erro = LAST_INSERT_ID();
-
--- a) Lote de evento encerrado / fora do prazo de venda (lote 16: evento 8 encerrado em 17/10/2026)
--- CALL sp_registrar_item_pedido(@pedido_erro, 16, 1);
-
--- b) Quantidade maior que o estoque (lote 20 tem 25 ingressos)
--- CALL sp_registrar_item_pedido(@pedido_erro, 20, 100);
-
--- c) Quantidade inválida
--- CALL sp_registrar_item_pedido(@pedido_erro, 20, 0);
-
--- d) Incluir item em pedido que não está Pendente (pedido 1 está Pago)
--- CALL sp_registrar_item_pedido(1, 20, 1);
-
--- e) Cancelar pedido já cancelado (pedido 10)
--- CALL sp_cancelar_pedido(10);
-
--- f) Lote que estoura a capacidade do local (evento 2: local com 120
---    lugares e 110 já distribuídos em lotes)
--- INSERT INTO lote
---     (evento_id, descricao, preco_unitario, qtd_total, qtd_disponivel, validade_inicio, validade_fim)
--- VALUES
---     (2, 'Lote Extra', 200.00, 50, 50, '2026-11-01 00:00:00', '2026-12-04 23:59:00');
-
--- g) Preço negativo (CHECK ck_lote_preco)
--- UPDATE lote
--- SET preco_unitario = -5.00
--- WHERE id = 1;
-
--- h) Data de término antes do início (CHECK ck_evento_datas)
--- UPDATE evento
--- SET data_termino = '2026-12-01 00:00:00'
--- WHERE id = 1;
