@@ -1,4 +1,4 @@
-# Plataforma de Gestão de Eventos e Ingressos
+# Banco de Dados para Plataforma de Gestão de Eventos e Ingressos
 
 > **Nota:** Este repositório armazena o Projeto Prático Final da disciplina de Banco de Dados na UMC (Prof. Felipe Camargo).
 
