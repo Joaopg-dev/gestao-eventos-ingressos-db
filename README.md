@@ -1,25 +1,37 @@
 # Plataforma de Gestão de Eventos e Ingressos
 
-Projeto Prático Final da disciplina Banco de Dados (Prof. Felipe Camargo).
+> **Nota:** Este repositório armazena o Projeto Prático Final da disciplina de Banco de Dados na UMC (Prof. Felipe Camargo).
 
-## Integrantes do Grupo
+---
+
+## Integrantes do Projeto
 
 - Guilherme Caetano de Lima (RGM: 11261505853)
-- Joao Pedro Gomes da Silva Rodrigues (RGM: 11261505854)
+- João Pedro Gomes da Silva Rodrigues (RGM: 11261505854)
 
 ## Ambiente Utilizado
 
-- SGBD: MySQL 8.0 (versão 8.0.16, necessária para as constraints `CHECK`)
-- Ferramenta: MySQL Workbench
+- Versão do SGBD: MySQL 8.0 (versão 8.0.16, necessária para as constraints `CHECK`)
+- Interface do SGBD: MySQL Workbench
 
 ## Estrutura do Projeto
 
 ```
-projeto-bd-eventos/
-├── README.md
-├── 01_modelagem/        MER, DER, modelo lógico e modelo físico
-├── 02_scripts/          scripts SQL, executados na ordem numérica
-└── 03_evidencias/       Texto explicativo
+plataforma-de-gestao-de-eventos-e-ingressos/
+├── 01_modelagem/
+│   ├── 01_mer_descricao.pdf
+│   ├── 02_der_conceitual.png
+│   ├── 03_modelo_logico.png
+│   └── 04_modelo_fisico.png
+├── 02_scripts/
+│   ├── 01_ddl_estrutura.sql
+│   ├── 02_dml_carga.sql
+│   ├── 03_objetos_prog.sql
+│   ├── 04_dql_consultas.sql
+│   └── 05_dtl_testes.sql
+├── 03_evidencias/
+│   └── descricao-do-desenvolvimento-e-funcoes-do-projeto.pdf
+└── README.md
 ```
 
 ## Ordem de Execução dos Scripts
@@ -30,9 +42,9 @@ projeto-bd-eventos/
 4. Executar `04_dql_consultas.sql` para visualizar os relatórios analíticos.
 5. Executar `05_dtl_testes.sql` para os testes de transação (COMMIT, ROLLBACK, SAVEPOINT) e para a demonstração das procedures e triggers.
 
-No MySQL Workbench, abra cada arquivo e execute com o raio (Ctrl+Shift+Enter).
+> **Nota:** No MySQL Workbench, abra cada arquivo e execute com o raio (Ctrl+Shift+Enter).
 
-## Tabelas
+## Tabelas do Banco de Dados
 
 | Tabela | Descrição |
 |---|---|
@@ -74,4 +86,4 @@ No MySQL Workbench, abra cada arquivo e execute com o raio (Ctrl+Shift+Enter).
 - **`idx_pedido_status_data`**, nas colunas `(status, data_pedido)` da tabela `pedido`: os relatórios financeiros (view `vw_resumo_financeiro_eventos` e Consultas 1, 3 e 5) sempre filtram `status = 'Pago'`. Com o status primeiro, o banco localiza direto os pedidos pagos, e `data_pedido` permite filtrar ou ordenar por período dentro desse grupo.
 - **`idx_participante_nome`**, na coluna `nome` da tabela `participante`: otimiza a busca de clientes pelo nome (por exemplo, `WHERE nome LIKE 'Ana%'`) em telas de atendimento, evitando a leitura da tabela inteira.
 
-As chaves estrangeiras também ganham índices automaticamente no InnoDB, o que acelera os JOINs entre as tabelas.
+> **Nota:** As chaves estrangeiras também ganham índices automaticamente no InnoDB, o que acelera os JOINs entre as tabelas.
